@@ -61,9 +61,9 @@ export class LlamaConversationEngine implements LocalConversationEngine {
 
   async generate(messages: ConversationMessage[], profile: LearningProfile) {
     if (!this.context) throw new Error('O modelo local ainda não foi carregado.')
-    const result = await this.context.completion({
+    const complete = async (retry: boolean) => this.context!.completion({
       messages: [
-        { role: 'system', content: tutorPrompt(profile) },
+        { role: 'system', content: tutorPrompt(profile) + (retry ? '\nYour previous reply repeated the learner. Respond with a new, relevant question; do not repeat the learner.' : '') },
         ...messages.slice(-10).map((message) => ({
           role: message.role === 'learner' ? 'user' as const : 'assistant' as const,
           content: message.content,
@@ -74,11 +74,19 @@ export class LlamaConversationEngine implements LocalConversationEngine {
         json_schema: { strict: true, schema: tutorResponseSchema },
       },
       n_predict: 220,
-      temperature: 0.4,
-      top_p: 0.8,
+      temperature: 0.65,
+      top_p: 0.9,
+      penalty_repeat: 1.15,
       stop: ['<|im_end|>', '<|endoftext|>'],
     })
-    return parseTutorResponse(result.text)
+    const latestLearner = [...messages].reverse().find((message) => message.role === 'learner')?.content ?? ''
+    const previousReply = [...messages].reverse().find((message) => message.role === 'tutor')?.content ?? ''
+    let response = parseTutorResponse((await complete(false)).text)
+    if (isRepetition(response.spokenReply, latestLearner, previousReply)) {
+      response = parseTutorResponse((await complete(true)).text)
+      if (isRepetition(response.spokenReply, latestLearner, previousReply)) throw new Error('O tutor não conseguiu formular uma resposta nova. Tente novamente.')
+    }
+    return response
   }
 
   async stop() {
@@ -142,13 +150,27 @@ function stringValue(value: unknown) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+export function isRepetition(reply: string, learner: string, previous: string) {
+  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const answer = normalize(reply)
+  const input = normalize(learner)
+  const last = normalize(previous)
+  return !answer || (input.length > 5 && (answer === input || (answer.startsWith(input) && answer.length < input.length * 1.3))) || (last.length > 5 && answer === last)
+}
+
 function tutorPrompt(profile: LearningProfile) {
   const levels = { beginner: 'iniciante', intermediate: 'intermediário', advanced: 'avançado' }
   const languages = { en: 'inglês', es: 'espanhol', fr: 'francês', de: 'alemão', it: 'italiano' }
   const nativeLanguages = { 'pt-BR': 'português brasileiro', ...languages }
+  const levelInstructions = {
+    beginner: 'Use common words, short sentences and easy questions. Give one simple example when helpful.',
+    intermediate: 'Use natural everyday language, follow up on details and ask open questions.',
+    advanced: 'Use nuanced, idiomatic language and ask thoughtful follow-up questions suited to the topic.',
+  }
   return `Você é o Parlo, um tutor paciente de conversação por voz em ${languages[profile.targetLanguage]} para uma pessoa cuja língua materna é ${nativeLanguages[profile.nativeLanguage] ?? 'português brasileiro'}, de nível ${levels[profile.level]}.
 As mensagens do aluno são transcrições automáticas e podem conter falhas do reconhecimento. Não corrija pontuação, capitalização ou prováveis erros de transcrição.
-Responda no idioma estudado com uma ou duas frases curtas, no máximo 35 palavras, e faça apenas uma pergunta por vez. Não use Markdown, listas ou emojis.
+Adapte a conversa a este nível: ${levelInstructions[profile.level]}
+Responda diretamente ao significado da última fala, acrescente uma ideia e faça uma pergunta relacionada ao assunto. Não repita nem imite a fala do aluno. Não repita a pergunta anterior. Responda no idioma estudado com uma ou duas frases curtas, no máximo 35 palavras, e faça apenas uma pergunta por vez. Não use Markdown, listas ou emojis.
 Quando houver um erro relevante de gramática ou vocabulário, copie somente o trecho incorreto em original, escreva a forma natural em corrected e explique brevemente em ${nativeLanguages[profile.nativeLanguage] ?? 'português brasileiro'} em explanationPtBr.
 Quando não houver erro relevante, use strings vazias em original, corrected e explanationPtBr. spokenReply deve conter somente o texto que será falado pelo tutor.`
 }

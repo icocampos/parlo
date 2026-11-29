@@ -36,7 +36,7 @@ export async function speakTutorText(text: string, language: TargetLanguage) {
     Speech.speak(content, {
       language: locale,
       voice,
-      rate: 0.88,
+      rate: 0.96,
       pitch: 1,
       onDone: () => finish(),
       onStopped: () => finish(),
@@ -53,8 +53,11 @@ async function findVoice(locale: string) {
   const voices = await Speech.getAvailableVoicesAsync()
   const matching = voices.filter((voice) => voice.language.toLowerCase().startsWith(locale.slice(0, 2).toLowerCase()))
   const localMatching = matching.filter((voice) => !('localService' in voice) || voice.localService)
-  const exact = localMatching.find((voice) => voice.language.toLowerCase() === locale.toLowerCase())
-  const selected = exact ?? localMatching[0] ?? matching[0]
+  const ranked = [...localMatching].sort((a, b) => {
+    const score = (voice: typeof a) => (voice.quality === Speech.VoiceQuality.Enhanced ? 4 : 0) + (voice.language.toLowerCase() === locale.toLowerCase() ? 2 : 0)
+    return score(b) - score(a)
+  })
+  const selected = ranked[0] ?? matching[0]
   if (!selected) throw new Error(`Nenhuma voz instalada para ${locale}.`)
   return selected.identifier
 }

@@ -137,14 +137,14 @@ async function runTutorTurn(transcript: string, profile: LearningProfile, modelU
     const engine = await getConversationEngine(modelUri)
     if (!isCurrentOperation(operation)) return
     response = await engine.generate(messages, profile)
-  } catch {
+  } catch (error) {
     if (!isCurrentOperation(operation)) return
     await releaseConversationEngine()
-    conversationEngine = new DemoConversationEngine()
-    loadedConversationModel = 'demo'
-    await conversationEngine.load('demo')
-    response = await conversationEngine.generate(messages, profile)
-    warning = 'O tutor local não conseguiu iniciar; esta resposta usa a demonstração.'
+    if (modelUri && Platform.OS !== 'web') {
+      useConversationStore.setState({ phase: 'error', error: readableError(error, 'O tutor local não conseguiu responder. Tente novamente.') })
+      return
+    }
+    throw error
   }
 
   if (!isCurrentOperation(operation)) return
@@ -184,6 +184,20 @@ async function getConversationEngine(modelUri: string | null) {
 }
 
 function greetingFor(profile: LearningProfile) {
+  const advanced = {
+    en: 'Hello! What interesting idea or experience would you like to discuss today?',
+    es: '¡Hola! ¿Qué idea o experiencia interesante te gustaría comentar hoy?',
+    fr: 'Bonjour ! Quelle idée ou expérience intéressante aimerais-tu discuter aujourd’hui ?',
+    de: 'Hallo! Welche interessante Idee oder Erfahrung möchtest du heute besprechen?',
+    it: 'Ciao! Di quale idea o esperienza interessante vorresti parlare oggi?',
+  }
+  const intermediate = {
+    en: 'Hello! What have you enjoyed doing recently?',
+    es: '¡Hola! ¿Qué has disfrutado hacer últimamente?',
+    fr: 'Bonjour ! Qu’as-tu aimé faire récemment ?',
+    de: 'Hallo! Was hast du in letzter Zeit gerne gemacht?',
+    it: 'Ciao! Cosa ti è piaciuto fare ultimamente?',
+  }
   const greetings = {
     en: "Hello! I'm Parlo. Tap the microphone and tell me how your day is going.",
     es: '¡Hola! Soy Parlo. Toca el micrófono y cuéntame cómo va tu día.',
@@ -191,7 +205,7 @@ function greetingFor(profile: LearningProfile) {
     de: 'Hallo! Ich bin Parlo. Tippe auf das Mikrofon und erzähl mir von deinem Tag.',
     it: 'Ciao! Sono Parlo. Tocca il microfono e raccontami com’è la tua giornata.',
   }
-  return greetings[profile.targetLanguage]
+  return (profile.level === 'advanced' ? advanced : profile.level === 'intermediate' ? intermediate : greetings)[profile.targetLanguage]
 }
 
 function demoTranscript(profile: LearningProfile) {

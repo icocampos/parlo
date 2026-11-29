@@ -186,14 +186,9 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
     onBack()
   }
 
-  const toggleRecording = () => {
-    if (phase === 'listening') void finishRecording()
-    else void startRecording()
-  }
-
   const phaseCopy = copyForPhase(phase, recordingSeconds, demoMode)
   const busy = phase === 'transcribing' || phase === 'thinking' || phase === 'speaking'
-  const micEnabled = phase === 'idle' || phase === 'error' || phase === 'listening'
+  const micEnabled = phase === 'idle' || phase === 'error'
 
   return (
     <SafeAreaView className="flex-1 bg-cream">
@@ -258,16 +253,15 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
       </ScrollView>
 
       <View className="items-center border-t border-ink/10 bg-white px-5 pb-5 pt-4">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={phase === 'listening' ? 'Parar gravação' : 'Começar a falar'}
-          className={`h-20 w-20 items-center justify-center rounded-full ${phase === 'listening' ? 'bg-coral' : 'bg-ink'} disabled:opacity-30`}
-          disabled={!micEnabled}
-          onPress={toggleRecording}
-        >
-          <Text className="text-3xl text-white">{phase === 'listening' ? '■' : '●'}</Text>
-        </Pressable>
-        <Text className="mt-3 text-sm font-semibold text-ink">{phase === 'listening' ? 'Toque para enviar' : busy ? 'Aguarde um instante' : 'Toque para falar'}</Text>
+        <View className="w-full flex-row gap-3">
+          <Pressable accessibilityRole="button" accessibilityLabel="Ligar microfone" className="min-h-14 flex-1 items-center justify-center rounded-2xl bg-ink disabled:opacity-30" disabled={!micEnabled} onPress={() => void startRecording()}>
+            <Text className="font-semibold text-white">Ligar microfone</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Enviar áudio" className="min-h-14 flex-1 items-center justify-center rounded-2xl bg-coral disabled:opacity-30" disabled={phase !== 'listening'} onPress={() => void finishRecording()}>
+            <Text className="font-semibold text-white">Enviar áudio</Text>
+          </Pressable>
+        </View>
+        <Text className="mt-3 text-sm font-semibold text-ink">{phase === 'listening' ? 'Quando terminar, envie o áudio' : busy ? 'Aguarde um instante' : 'Ligue o microfone para falar'}</Text>
         {phase === 'speaking' && (
           <Pressable className="mt-2 py-1" onPress={() => void stopSpeaking()}>
             <Text className="text-sm font-semibold text-coral">Interromper voz</Text>
@@ -296,7 +290,7 @@ function VoiceOrb({ phase }: { phase: ConversationPhase }) {
 function copyForPhase(phase: ConversationPhase, seconds: number, demoMode: boolean) {
   const copies = {
     idle: { title: 'Sua vez de falar', subtitle: 'Fale naturalmente. O tutor vai responder e corrigir apenas o que for mais importante.' },
-    listening: { title: `Estou ouvindo · ${formatDuration(seconds)}`, subtitle: demoMode ? 'Fale para experimentar e toque novamente para continuar a demonstração.' : 'Quando terminar, toque novamente no botão.' },
+    listening: { title: `Estou ouvindo · ${formatDuration(seconds)}`, subtitle: demoMode ? 'Fale para experimentar e envie para continuar a demonstração.' : 'Quando terminar, toque em Enviar áudio.' },
     transcribing: { title: 'Entendendo sua fala', subtitle: 'O Whisper está transcrevendo o áudio no seu aparelho.' },
     thinking: { title: 'Preparando uma resposta', subtitle: 'O tutor local está analisando o que você disse.' },
     speaking: { title: 'Ouça e responda', subtitle: 'Preste atenção na forma natural de falar e continue a conversa.' },
