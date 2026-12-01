@@ -1,4 +1,4 @@
-import { boolean, index, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 
 export const identityProvider = pgEnum('identity_provider', ['google', 'apple'])
 export const storeProvider = pgEnum('store_provider', ['google_play', 'app_store'])
@@ -63,3 +63,17 @@ export const subscriptions = pgTable('subscriptions', {
   uniqueIndex('subscriptions_store_transaction_unique').on(table.store, table.storeTransactionId),
   index('subscriptions_user_id_idx').on(table.userId),
 ])
+
+export const calls = pgTable('calls', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  language: text('language').notNull(),
+  level: text('level').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  durationSeconds: integer('duration_seconds').notNull().default(0),
+  recordingEnabled: boolean('recording_enabled').notNull().default(false),
+  recordingExpiresAt: timestamp('recording_expires_at', { withTimezone: true }),
+  messages: jsonb('messages').$type<Array<{ role: 'learner' | 'tutor'; content: string; occurredAt: string }>>().notNull().default([]),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index('calls_user_started_at_idx').on(table.userId, table.startedAt)])

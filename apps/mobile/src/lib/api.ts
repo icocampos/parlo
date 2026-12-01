@@ -1,4 +1,4 @@
-import type { AuthUser, LoginInput, RegisterInput, Session } from '@parlo/shared'
+import type { AuthUser, CallDetail, CallSummary, CreateCallInput, FinishCallInput, LoginInput, RegisterInput, Session } from '@parlo/shared'
 
 const apiUrl = process.env.EXPO_PUBLIC_API_URL
 
@@ -26,4 +26,11 @@ export const authApi = {
   me: (accessToken: string) => request<AuthUser>('/auth/me', {
     method: 'GET', headers: { Authorization: `Bearer ${accessToken}` },
   }),
+}
+
+export const callsApi = {
+  create: (accessToken: string, input: CreateCallInput) => request<CallDetail>('/calls', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: JSON.stringify(input) }),
+  list: (accessToken: string) => request<CallSummary[]>('/calls', { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } }),
+  get: (accessToken: string, id: string) => request<CallDetail>(`/calls/${id}`, { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } }),
+  finish: (accessToken: string, id: string, input: FinishCallInput) => request<CallDetail>(`/calls/${id}/finish`, { method: 'PUT', headers: { Authorization: `Bearer ${accessToken}` }, body: JSON.stringify(input) }),
 }

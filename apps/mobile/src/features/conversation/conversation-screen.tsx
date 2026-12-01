@@ -3,6 +3,9 @@ import { File } from 'expo-file-system'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { callsApi } from '../../lib/api'
+import { useAuthStore } from '../auth/auth-store'
+import { preserveCallSegment, removeExpiredCallRecordings } from '../calls/call-recordings'
 import type { LearningProfile } from '../learning/learning-profile'
 import { languageName } from '../learning/learning-profile'
 import { useConversationStore, type ConversationPhase } from './conversation-store'
@@ -13,6 +16,8 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null)
   const [microphoneLevel, setMicrophoneLevel] = useState(0)
   const lastMeterUpdate = useRef(0)
+  const speechStartedAt = useRef<number | null>(null)
+  const lastSpeechAt = useRef(0)
   const { stream, isStreaming } = useAudioStream({
     sampleRate: 16_000, channels: 1, encoding: 'int16',
     onBuffer: (buffer) => {
@@ -22,7 +27,9 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
       const samples = new Int16Array(buffer.data)
       let peak = 0
       for (let index = 0; index < samples.length; index += 1) peak = Math.max(peak, Math.abs(samples[index] ?? 0))
-      setMicrophoneLevel(Math.min(peak / 6000, 1))
+      const level = Math.min(peak / 6000, 1)
+      setMicrophoneLevel(level)
+      if (level > 0.12) { speechStartedAt.current ??= now; lastSpeechAt.current = now }
     },
   })
   const [recordingSeconds, setRecordingSeconds] = useState(0)
@@ -31,11 +38,22 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
   const starting = useRef(false)
   const screenActive = useRef(true)
   const greetingPlayed = useRef(false)
+  const callStartedAt = useRef(Date.now())
+  const remoteCallId = useRef<string | null>(null)
+  const remoteCallPromise = useRef<Promise<string | null>>(Promise.resolve(null))
+  const accessToken = useAuthStore((state) => state.accessToken)
   const { messages, phase, error, start, beginListening, processRecording, processDemoTurn, replayLastTutor, replayCorrection, reportError, stopSpeaking, cancelActiveTurn } = useConversationStore()
   const demoMode = Platform.OS === 'web' || !modelUri || !speechModelUri
   const latestTutor = [...messages].reverse().find((message) => message.role === 'tutor')
 
   useEffect(() => {
+    callStartedAt.current = Date.now()
+    removeExpiredCallRecordings()
+    if (accessToken) {
+      remoteCallPromise.current = callsApi.create(accessToken, { language: profile.targetLanguage, level: profile.level, recordingEnabled: true })
+        .then((call) => { remoteCallId.current = call.id; return call.id })
+        .catch(() => null)
+    }
     const created = start(profile)
     if (!created && useConversationStore.getState().messages.length > 1) return
     const timer = setTimeout(() => {
@@ -44,7 +62,7 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
       void replayLastTutor(profile)
     }, 450)
     return () => clearTimeout(timer)
-  }, [profile, replayLastTutor, start])
+  }, [profile, replayLastTutor, start, accessToken])
 
   useEffect(() => {
     if (phase !== 'listening') { setRecordingSeconds(0); return }
@@ -78,6 +96,8 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
       if (!screenActive.current) { stream.stop(); await restorePlaybackAudioMode(); return }
       await stream.startFileRecordingAsync({ format: 'wav', directory: 'cache' })
       recording.current = true
+      speechStartedAt.current = null
+      lastSpeechAt.current = Date.now()
       await beginListening()
     } catch {
       stream.stop(); recording.current = false; await restorePlaybackAudioMode()
@@ -97,6 +117,7 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
       stream.stop(); recording.current = false; await restorePlaybackAudioMode()
       if (!screenActive.current) { deleteRecording(result.uri); return }
       if (result.duration < 0.7) { deleteRecording(result.uri); reportError('Fale por pelo menos um segundo antes de enviar.'); return }
+      await preserveCallSegment(result.uri, remoteCallId.current ?? `local-${callStartedAt.current}`).catch(() => {})
       stopping.current = false
       await processRecording(result.uri, profile, modelUri!, speechModelUri!)
     } catch {
@@ -104,6 +125,20 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
       if (screenActive.current) reportError('A gravação foi interrompida. Toque no microfone para tentar novamente.')
     } finally { stopping.current = false }
   }
+
+  useEffect(() => {
+    if (demoMode || phase !== 'listening' || !speechStartedAt.current) return
+    const timer = setInterval(() => {
+      if (speechStartedAt.current && Date.now() - lastSpeechAt.current > 950 && Date.now() - speechStartedAt.current > 650) void finishRecording()
+    }, 180)
+    return () => clearInterval(timer)
+  }, [demoMode, phase])
+
+  useEffect(() => {
+    if (demoMode || phase !== 'idle' || !greetingPlayed.current || !screenActive.current) return
+    const timer = setTimeout(() => void startRecording(), 450)
+    return () => clearTimeout(timer)
+  }, [demoMode, phase])
 
   useEffect(() => { if (phase === 'listening' && recordingSeconds >= 30) void finishRecording() }, [phase, recordingSeconds])
 
@@ -121,7 +156,16 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
   const leaveConversation = async () => {
     screenActive.current = false; starting.current = false
     if (recording.current) { stream.stop(); recording.current = false }
-    await restorePlaybackAudioMode(); await cancelActiveTurn(); onBack()
+    await restorePlaybackAudioMode(); await cancelActiveTurn()
+    const endedAt = new Date()
+    const callId = remoteCallId.current ?? await remoteCallPromise.current
+    if (accessToken && callId) await callsApi.finish(accessToken, callId, {
+      endedAt: endedAt.toISOString(),
+      durationSeconds: Math.max(0, Math.round((endedAt.getTime() - callStartedAt.current) / 1000)),
+      recordingExpiresAt: new Date(endedAt.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      messages: useConversationStore.getState().messages.map((message) => ({ role: message.role, content: message.content, occurredAt: endedAt.toISOString() })),
+    }).catch(() => {})
+    onBack()
   }
 
   const phaseCopy = copyForPhase(phase, recordingSeconds, demoMode)
@@ -133,12 +177,12 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
   return <SafeAreaView className="flex-1 bg-cream">
     <View className="flex-row items-center border-b border-ink/10 bg-cream px-5 py-3">
       <Pressable accessibilityRole="button" accessibilityLabel="Voltar" className="h-11 w-11 items-center justify-center rounded-full bg-white" onPress={() => void leaveConversation()}><Text className="text-2xl text-ink">‹</Text></Pressable>
-      <View className="ml-3 flex-1"><Text className="text-xs font-semibold uppercase tracking-widest text-sage">Prática livre</Text><Text className="mt-0.5 text-lg font-bold text-ink">{languageName(profile.targetLanguage)} com Parlo</Text></View>
-      <View className={`rounded-full px-3 py-1.5 ${demoMode ? 'bg-coral/10' : 'bg-sage/10'}`}><Text className={`text-xs font-semibold ${demoMode ? 'text-coral' : 'text-sage'}`}>{demoMode ? 'Demo' : 'No aparelho'}</Text></View>
+      <View className="ml-3 flex-1"><Text className="text-xs font-semibold uppercase tracking-widest text-sage">Ligação em andamento</Text><Text className="mt-0.5 text-lg font-bold text-ink">{languageName(profile.targetLanguage)} com Parlo</Text></View>
+      <View className={`rounded-full px-3 py-1.5 ${demoMode ? 'bg-coral/10' : 'bg-sage/10'}`}><Text className={`text-xs font-semibold ${demoMode ? 'text-coral' : 'text-sage'}`}>{demoMode ? 'Demo' : '● Ao vivo'}</Text></View>
     </View>
 
     <ScrollView ref={scrollView} className="flex-1" contentContainerClassName="grow px-5 pb-8 pt-4" showsVerticalScrollIndicator={false} onContentSizeChange={() => scrollView.current?.scrollToEnd({ animated: true })}>
-      {demoMode && <View className="mb-4 rounded-2xl border border-coral/20 bg-coral/10 px-4 py-3"><Text className="text-sm leading-5 text-ink/70">Modo demonstração: sua fala é simulada, mas você pode experimentar todo o fluxo da conversa.</Text></View>}
+      {demoMode && <View className="mb-4 rounded-2xl border border-coral/20 bg-coral/10 px-4 py-3"><Text className="text-sm leading-5 text-ink/70">Modo demonstração: toque para simular cada fala. No aplicativo, o Parlo escuta e responde automaticamente.</Text></View>}
       <View className="mb-5 flex-row items-center rounded-3xl bg-ink px-4 py-3">
         <VoiceOrb phase={phase} />
         <View className="ml-3 flex-1"><Text className="text-base font-bold text-white">{phaseCopy.title}</Text><Text className="mt-0.5 text-xs leading-4 text-white/60">{phaseCopy.subtitle}</Text></View>
@@ -166,10 +210,10 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
 
     <View className="items-center border-t border-ink/10 bg-white px-5 pb-5 pt-4">
       {phase === 'listening' && !demoMode && <View className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-ink/10"><View className="h-1.5 rounded-full bg-coral" style={{ width: `${Math.max(8, Math.round(microphoneLevel * 100))}%` }} /></View>}
-      <Pressable accessibilityRole="button" accessibilityLabel={mainActionLabel} className={`min-h-16 w-full flex-row items-center justify-center rounded-2xl disabled:opacity-30 ${phase === 'listening' ? 'bg-coral' : 'bg-ink'}`} disabled={!canPressMainAction} onPress={() => void (phase === 'listening' ? finishRecording() : startRecording())}>
+      <Pressable accessibilityRole="button" accessibilityLabel={mainActionLabel} className={`min-h-16 w-full flex-row items-center justify-center rounded-2xl disabled:opacity-30 ${phase === 'listening' ? 'bg-coral' : 'bg-ink'}`} disabled={!canPressMainAction || (!demoMode && phase === 'listening')} onPress={() => void (phase === 'listening' ? finishRecording() : startRecording())}>
         <View className="mr-3 h-9 w-9 items-center justify-center rounded-full bg-white/15"><Text className="text-lg text-white">{phase === 'listening' ? '↑' : '●'}</Text></View><Text className="text-base font-bold text-white">{mainActionLabel}</Text>
       </Pressable>
-      <Text className="mt-3 text-center text-xs leading-4 text-ink/50">{mainActionHint}</Text>
+      <Text className="mt-3 text-center text-xs leading-4 text-ink/50">{!demoMode && phase === 'listening' ? 'Pode falar — o Parlo responde quando você fizer uma pausa.' : mainActionHint}</Text>
       {phase === 'speaking' && <Pressable className="mt-2 py-1" onPress={() => void stopSpeaking()}><Text className="text-sm font-semibold text-coral">Interromper voz</Text></Pressable>}
     </View>
   </SafeAreaView>

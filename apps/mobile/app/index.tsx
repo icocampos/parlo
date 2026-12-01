@@ -4,6 +4,8 @@ import { ActivityIndicator, BackHandler, Platform, Pressable, Text, View } from 
 import { AuthScreen } from '../src/features/auth/auth-screen'
 import { useAuthStore } from '../src/features/auth/auth-store'
 import { ConversationScreen } from '../src/features/conversation/conversation-screen'
+import { CallHomeScreen } from '../src/features/calls/call-home-screen'
+import { CallHistoryScreen } from '../src/features/calls/call-history-screen'
 import { OnboardingScreen } from '../src/features/learning/onboarding-screen'
 import { useLearningStore } from '../src/features/learning/learning-store'
 import { useModelStore } from '../src/features/model/model-store'
@@ -36,7 +38,7 @@ function ProductApp() {
   }, [check, hydrate])
 
   useEffect(() => {
-    if (hydrated && history.length === 0) setHistory([profile ? 'conversation' : 'onboarding'])
+    if (hydrated && history.length === 0) setHistory([profile ? 'home' : 'onboarding'])
   }, [history.length, hydrated, profile])
 
   const goBack = () => {
@@ -55,16 +57,16 @@ function ProductApp() {
   const stage = history.at(-1)
 
   useEffect(() => {
-    if (profile && stage === 'conversation' && status === 'missing') void download()
+    if (profile && stage === 'call' && status === 'missing') void download()
   }, [profile, stage, status, download])
 
   if (!hydrated || status === 'checking' || !stage) {
     return <View className="flex-1 items-center justify-center bg-cream"><ActivityIndicator color="#5B8E7D" /></View>
   }
   if (stage === 'onboarding') {
-    return <OnboardingScreen onBack={history.length > 1 ? goBack : undefined} onComplete={() => push('conversation')} />
+    return <OnboardingScreen onBack={history.length > 1 ? goBack : undefined} onComplete={() => push('home')} />
   }
-  if (profile && Platform.OS !== 'web' && status !== 'ready') {
+  if (profile && stage === 'call' && Platform.OS !== 'web' && status !== 'ready') {
     return <View className="flex-1 items-center justify-center bg-cream px-8">
       <Text className="text-2xl font-bold text-ink">Preparando sua conversa</Text>
       <Text className="mt-4 text-center text-base text-ink/60">{Platform.OS === 'android' ? 'Estamos preparando os recursos do aplicativo no seu aparelho. Isso pode levar alguns minutos no primeiro acesso.' : 'Na primeira vez, precisamos baixar os recursos de voz e conversação. Mantenha o aplicativo aberto e use Wi-Fi.'}</Text>
@@ -72,6 +74,8 @@ function ProductApp() {
     </View>
   }
   if (profile) {
+    if (stage === 'home') return <CallHomeScreen profile={profile} onCall={() => push('call')} onHistory={() => push('history')} />
+    if (stage === 'history') return <CallHistoryScreen profile={profile} onBack={goBack} />
     return (
       <ConversationScreen
         profile={profile}
@@ -84,7 +88,7 @@ function ProductApp() {
   return <View className="flex-1 items-center justify-center bg-cream"><ActivityIndicator color="#5B8E7D" /></View>
 }
 
-type ProductStage = 'onboarding' | 'conversation'
+type ProductStage = 'onboarding' | 'home' | 'call' | 'history'
 
 function VerifyEmailScreen() {
   const {

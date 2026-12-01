@@ -6,6 +6,7 @@ import { ZodError } from 'zod'
 import { env } from './config/env.js'
 import { authRoutes } from './modules/auth/auth.routes.js'
 import { healthRoutes } from './modules/health/health.routes.js'
+import { callRoutes } from './modules/calls/call.routes.js'
 import { createDatabase } from './shared/database/client.js'
 import { DisabledEmailService, ResendEmailService } from './shared/email/email.service.js'
 import { AppError } from './shared/errors/app-error.js'
@@ -28,7 +29,7 @@ export function buildApp() {
 
       return callback(null, false)
     },
-    methods: ['GET', 'POST', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
   app.register(rateLimit, { global: false })
@@ -38,6 +39,7 @@ export function buildApp() {
   })
   app.register(healthRoutes, { prefix: '/health' })
   app.register(authRoutes, { prefix: '/auth', db: database?.db, emailService })
+  app.register(callRoutes, { prefix: '/calls', db: database?.db })
 
   if (database) app.addHook('onClose', () => database.close())
 
