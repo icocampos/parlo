@@ -12,6 +12,10 @@ import { useConversationStore, type ConversationPhase } from './conversation-sto
 
 type Props = { profile: LearningProfile; modelUri: string | null; speechModelUri: string | null; onBack: () => void }
 
+const END_OF_SPEECH_SILENCE_MS = 600
+const MINIMUM_SPEECH_MS = 400
+const SILENCE_CHECK_INTERVAL_MS = 100
+
 export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }: Props) {
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null)
   const [microphoneLevel, setMicrophoneLevel] = useState(0)
@@ -129,8 +133,8 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
   useEffect(() => {
     if (demoMode || phase !== 'listening' || !speechStartedAt.current) return
     const timer = setInterval(() => {
-      if (speechStartedAt.current && Date.now() - lastSpeechAt.current > 950 && Date.now() - speechStartedAt.current > 650) void finishRecording()
-    }, 180)
+      if (speechStartedAt.current && Date.now() - lastSpeechAt.current > END_OF_SPEECH_SILENCE_MS && Date.now() - speechStartedAt.current > MINIMUM_SPEECH_MS) void finishRecording()
+    }, SILENCE_CHECK_INTERVAL_MS)
     return () => clearInterval(timer)
   }, [demoMode, phase])
 
@@ -176,7 +180,7 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
 
   return <SafeAreaView className="flex-1 bg-cream">
     <View className="flex-row items-center border-b border-ink/10 bg-cream px-5 py-3">
-      <Pressable accessibilityRole="button" accessibilityLabel="Voltar" className="h-11 w-11 items-center justify-center rounded-full bg-white" onPress={() => void leaveConversation()}><Text className="text-2xl text-ink">‹</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Sair da conversa" className="h-11 flex-row items-center justify-center rounded-full bg-white px-4" onPress={() => void leaveConversation()}><Text className="text-sm font-bold text-ink">‹  Sair</Text></Pressable>
       <View className="ml-3 flex-1"><Text className="text-xs font-semibold uppercase tracking-widest text-sage">Ligação em andamento</Text><Text className="mt-0.5 text-lg font-bold text-ink">{languageName(profile.targetLanguage)} com Parlo</Text></View>
       <View className={`rounded-full px-3 py-1.5 ${demoMode ? 'bg-coral/10' : 'bg-sage/10'}`}><Text className={`text-xs font-semibold ${demoMode ? 'text-coral' : 'text-sage'}`}>{demoMode ? 'Demo' : '● Ao vivo'}</Text></View>
     </View>
@@ -210,7 +214,7 @@ export function ConversationScreen({ profile, modelUri, speechModelUri, onBack }
 
     <View className="items-center border-t border-ink/10 bg-white px-5 pb-5 pt-4">
       {phase === 'listening' && !demoMode && <View className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-ink/10"><View className="h-1.5 rounded-full bg-coral" style={{ width: `${Math.max(8, Math.round(microphoneLevel * 100))}%` }} /></View>}
-      <Pressable accessibilityRole="button" accessibilityLabel={mainActionLabel} className={`min-h-16 w-full flex-row items-center justify-center rounded-2xl disabled:opacity-30 ${phase === 'listening' ? 'bg-coral' : 'bg-ink'}`} disabled={!canPressMainAction || (!demoMode && phase === 'listening')} onPress={() => void (phase === 'listening' ? finishRecording() : startRecording())}>
+      <Pressable accessibilityRole="button" accessibilityLabel={mainActionLabel} className={`min-h-16 w-full flex-row items-center justify-center rounded-2xl disabled:opacity-30 ${phase === 'listening' ? 'bg-coral' : 'bg-ink'}`} disabled={!canPressMainAction} onPress={() => void (phase === 'listening' ? finishRecording() : startRecording())}>
         <View className="mr-3 h-9 w-9 items-center justify-center rounded-full bg-white/15"><Text className="text-lg text-white">{phase === 'listening' ? '↑' : '●'}</Text></View><Text className="text-base font-bold text-white">{mainActionLabel}</Text>
       </Pressable>
       <Text className="mt-3 text-center text-xs leading-4 text-ink/50">{!demoMode && phase === 'listening' ? 'Pode falar — o Parlo responde quando você fizer uma pausa.' : mainActionHint}</Text>

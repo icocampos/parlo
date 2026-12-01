@@ -28,6 +28,7 @@ export default function Index() {
 }
 
 function ProductApp() {
+  const logout = useAuthStore((state) => state.logout)
   const [history, setHistory] = useState<ProductStage[]>([])
   const { profile, hydrated, hydrate } = useLearningStore()
   const { status, modelUri, speechModelUri, check, download, progress, speechProgress, preparationStage, error } = useModelStore()
@@ -74,7 +75,7 @@ function ProductApp() {
     </View>
   }
   if (profile) {
-    if (stage === 'home') return <CallHomeScreen profile={profile} onCall={() => push('call')} onHistory={() => push('history')} />
+    if (stage === 'home') return <CallHomeScreen profile={profile} onCall={() => push('call')} onHistory={() => push('history')} onLogout={() => void logout()} />
     if (stage === 'history') return <CallHistoryScreen profile={profile} onBack={goBack} />
     return (
       <ConversationScreen

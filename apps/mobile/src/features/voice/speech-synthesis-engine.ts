@@ -10,7 +10,7 @@ const speechLocales: Record<TargetLanguage, string> = {
 }
 
 export async function speakTutorText(text: string, language: TargetLanguage) {
-  const content = text.trim()
+  const content = speechOnlyText(text)
   if (!content) return
 
   await Speech.stop()
@@ -43,6 +43,31 @@ export async function speakTutorText(text: string, language: TargetLanguage) {
       onError: (error) => finish(error),
     })
   })
+}
+
+/** Final safety boundary: text-to-speech must never narrate a serialized model response. */
+export function speechOnlyText(value: string) {
+  let text = value.trim()
+  if (!text) return ''
+
+  const jsonReply = text.match(/["']spokenReply["']\s*:\s*"((?:\\.|[^"\\])*)"/i)?.[1]
+  if (jsonReply !== undefined) {
+    try { text = JSON.parse(`"${jsonReply}"`) as string } catch { text = jsonReply }
+  } else {
+    const replyHeader = /^(?:#{1,6}\s*)?(?:spoken\s*reply|spokenReply|reply|tutor(?:\s*reply)?|resposta(?:\s*(?:falada|do tutor))?)\s*[:\-]\s*/gim
+    const match = replyHeader.exec(text)
+    if (match) {
+      const reply = text.slice(match.index + match[0].length)
+      const nextField = reply.search(/\n\s*(?:#{1,6}\s*)?(?:original|corrected|correction|corrigido|corre[cç][aã]o|explanation(?:PtBr)?|explica[cç][aã]o|feedback)\s*[:\-]/i)
+      text = nextField >= 0 ? reply.slice(0, nextField) : reply
+    }
+  }
+
+  return text
+    .replace(/```(?:json)?|```/gi, ' ')
+    .replace(/[{}\[\]()`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 export async function stopTutorSpeech() {

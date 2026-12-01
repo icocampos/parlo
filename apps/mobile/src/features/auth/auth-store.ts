@@ -14,6 +14,7 @@ type AuthState = {
   restore(): Promise<void>
   resendVerification(): Promise<void>
   checkVerification(): Promise<void>
+  logout(): Promise<void>
   continueWithoutVerificationForDevelopment(): void
   clearError(): void
 }
@@ -65,6 +66,11 @@ export const useAuthStore = create<AuthState>((set) => {
         set({ user, isLoading: false })
       } catch (error) {
         set({ isLoading: false, error: error instanceof Error ? error.message : 'Erro inesperado' })
+      }
+    },
+    logout: async () => {
+      try { await sessionStorage.clear() } finally {
+        set({ user: null, accessToken: null, isLoading: false, error: null, developmentVerificationBypass: false })
       }
     },
     continueWithoutVerificationForDevelopment: () => {

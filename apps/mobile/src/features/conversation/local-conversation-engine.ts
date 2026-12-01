@@ -130,8 +130,10 @@ function parseTutorResponse(value: string): TutorResponse {
   try {
     const parsed = JSON.parse(withoutFence) as Partial<TutorResponse>
     if (typeof parsed.spokenReply !== 'string' || !parsed.spokenReply.trim()) throw new Error('Resposta sem texto falado')
+    const spokenReply = cleanSpokenReply(parsed.spokenReply)
+    if (!spokenReply) throw new Error('Resposta sem texto falado')
     return {
-      spokenReply: parsed.spokenReply.trim(),
+      spokenReply,
       original: stringValue(parsed.original),
       corrected: stringValue(parsed.corrected),
       explanationPtBr: stringValue(parsed.explanationPtBr),
@@ -140,10 +142,32 @@ function parseTutorResponse(value: string): TutorResponse {
     if (withoutFence.startsWith('{') || withoutFence.startsWith('[')) {
       throw new Error('O tutor gerou uma resposta estruturada incompleta.')
     }
-    const spokenReply = withoutFence
+    const spokenReply = cleanSpokenReply(withoutFence)
     if (!spokenReply) throw new Error('O tutor não conseguiu formular uma resposta.')
     return { spokenReply, original: '', corrected: '', explanationPtBr: '' }
   }
+}
+
+/**
+ * Small local models occasionally ignore the JSON schema and return a labelled
+ * report. Keep those labels and the written correction out of text-to-speech.
+ */
+export function cleanSpokenReply(value: string) {
+  const text = value
+    .replace(/^```(?:json)?\s*|\s*```$/gi, '')
+    .replace(/\\n/g, '\n')
+    .trim()
+
+  const replyHeader = /^(?:#{1,6}\s*)?(?:spoken\s*reply|spokenReply|reply|tutor(?:\s*reply)?|resposta(?:\s*(?:falada|do tutor))?)\s*[:\-]\s*/gim
+  const match = replyHeader.exec(text)
+  if (!match) return text
+
+  const afterHeader = text.slice(match.index + match[0].length)
+  const nextField = afterHeader.search(/\n\s*(?:#{1,6}\s*)?(?:original|corrected|correction|corrigido|corre[cç][aã]o|explanation(?:PtBr)?|explica[cç][aã]o|feedback)\s*[:\-]/i)
+  return (nextField >= 0 ? afterHeader.slice(0, nextField) : afterHeader)
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim()
 }
 
 function stringValue(value: unknown) {
@@ -172,5 +196,5 @@ As mensagens do aluno são transcrições automáticas e podem conter falhas do 
 Adapte a conversa a este nível: ${levelInstructions[profile.level]}
 Responda diretamente ao significado da última fala e demonstre que entendeu um detalhe específico. Acrescente uma reação, opinião ou ideia breve antes de avançar. Faça uma pergunta somente quando ela soar natural; nem toda resposta precisa terminar com pergunta. Evite uma sequência de perguntas que pareça entrevista. Não repita nem imite a fala do aluno e não repita a pergunta anterior. Responda no idioma estudado com uma ou duas frases curtas, no máximo 40 palavras, e faça no máximo uma pergunta por vez. Não use Markdown, listas ou emojis.
 Quando houver um erro relevante de gramática ou vocabulário, copie somente o trecho incorreto em original, escreva a forma natural em corrected e explique brevemente em ${nativeLanguages[profile.nativeLanguage] ?? 'português brasileiro'} em explanationPtBr.
-Quando não houver erro relevante, use strings vazias em original, corrected e explanationPtBr. spokenReply deve conter somente o texto que será falado pelo tutor.`
+Quando não houver erro relevante, use strings vazias em original, corrected e explanationPtBr. spokenReply deve conter somente a reação curta e natural que será falada pelo tutor para continuar a conversa. Nunca inclua em spokenReply cabeçalhos, nomes de campos, feedback, correção ou explicação; essas informações pertencem apenas aos outros campos e ficam visíveis na tela.`
 }
